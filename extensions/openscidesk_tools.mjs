@@ -52,4 +52,29 @@ export default function openscideskExtension(pi) {
       };
     },
   });
+
+  pi.registerTool({
+    name: "openscidesk_trials",
+    label: "OpenSciDesk ClinicalTrials",
+    description:
+      "Query live ClinicalTrials.gov v2 studies via OpenSciDesk v0.4.0 (art-36) and return normalized study metadata with a deterministic SHA-256 Methods-section provenance bundle.",
+    parameters: Type.Object({
+      query: Type.String({ description: "Condition or intervention query (2..200 chars, e.g. 'CRISPR')" }),
+      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10, description: "Max studies (default 5)" })),
+      status: Type.Optional(Type.String({ description: "Optional status filter (e.g. 'RECRUITING')" })),
+    }),
+    async execute(_toolCallId, params) {
+      const qs = new URLSearchParams({
+        q: params.query,
+        limit: String(params.limit ?? 5),
+      });
+      if (params.status) qs.set("status", params.status);
+      const res = await fetch(`${API_BASE}/v1/trials?${qs.toString()}`);
+      const data = await res.json();
+      return {
+        content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+        details: data,
+      };
+    },
+  });
 }
