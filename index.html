@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenSciDesk — Open-Science &amp; Climate Provenance Explorer</title>
+  <style>
+    :root { --bg:#070b14; --panel:#0f172a; --card:#162033; --border:rgba(148,163,184,0.16); --text:#f1f5f9; --muted:#94a3b8; --cyan:#38bdf8; --green:#22c55e; --mono:ui-monospace,SFMono-Regular,Menlo,monospace; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+    .wrap { max-width:1040px; margin:0 auto; padding:28px 20px 60px; }
+    header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:20px; }
+    h1 { margin:0; font-size:20px; }
+    .pill { font-family:var(--mono); font-size:12px; color:var(--green); background:rgba(34,197,94,0.12); border:1px solid rgba(34,197,94,0.3); padding:4px 10px; border-radius:999px; }
+    .bar { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:18px; }
+    input { flex:1; min-width:220px; background:#060910; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:10px 12px; font-size:13px; }
+    button { cursor:pointer; border-radius:8px; border:1px solid var(--cyan); background:#0284c7; color:#fff; font-weight:600; padding:10px 18px; font-size:13px; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:14px; }
+    .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:14px; display:flex; flex-direction:column; gap:6px; }
+    .src { font-family:var(--mono); font-size:11px; color:var(--cyan); text-transform:uppercase; }
+    .title { font-weight:600; font-size:14px; line-height:1.4; }
+    .meta { font-family:var(--mono); font-size:11px; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>OpenSciDesk — Open-Science &amp; Climate Workbench</h1>
+        <div style="font-size:13px;color:var(--muted)">Live Europe PMC + arXiv + Open-Meteo provenance explorer</div>
+      </div>
+      <span class="pill" id="status">Ready</span>
+    </header>
+    <div class="bar">
+      <input id="q" value="CRISPR climate resilience" placeholder="Search papers or climate queries..." />
+      <button onclick="search()">Search OpenSciDesk</button>
+    </div>
+    <div class="grid" id="grid"></div>
+  </div>
+  <script>
+    const API = "https://an-priya-openscidesk.moonlightlabs.workers.dev";
+    async function search() {
+      const q = document.getElementById("q").value.trim() || "CRISPR";
+      document.getElementById("status").textContent = "Querying…";
+      try {
+        const res = await fetch(API + "/search?q=" + encodeURIComponent(q));
+        const data = await res.json();
+        const items = data.results || data.papers || data.items || [];
+        document.getElementById("status").textContent = items.length + " results";
+        document.getElementById("grid").innerHTML = items.map(it => `
+          <div class="card">
+            <div class="src">${it.source || "OpenSciDesk"}</div>
+            <div class="title">${(it.title || "Untitled").slice(0, 140)}</div>
+            <div class="meta">${it.year || it.published || ""} ${it.doi ? "• DOI: " + it.doi : ""}</div>
+          </div>
+        `).join("") || `<div class="card">No results for "${q}".</div>`;
+      } catch (e) {
+        document.getElementById("status").textContent = "Error";
+        document.getElementById("grid").innerHTML = `<div class="card">${e.message}</div>`;
+      }
+    }
+    search();
+  </script>
+</body>
+</html>
