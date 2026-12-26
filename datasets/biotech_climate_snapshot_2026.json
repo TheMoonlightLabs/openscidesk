@@ -1,0 +1,81 @@
+{
+  "dataset": "openscidesk-biotech-climate-snapshot-2026",
+  "version": "0.1.0",
+  "generated_at_utc": "2026-12-26T23:13:44Z",
+  "generator": "OpenSciDesk v0.2.0 (art-36) via openscidesk_tools Pi Extension (art-50)",
+  "license": "CC0-1.0 / Public Open-Science Reference Snapshot",
+  "biotech_literature": {
+    "query": "CRISPR base editing",
+    "sources": ["europepmc", "arxiv"],
+    "sha256_bundle": "100e8ca91068d1ddbc407bf584b57f9d77faa9ada5530f2211c1e10ba52b918a",
+    "citation_note": "Literature search executed via OpenSciDesk v0.2.0 on 2026-12-26T23:13:44.057Z (query=\"CRISPR base editing\", sources=europepmc+arxiv, n=6, sha256=100e8ca91068d1ddbc407bf584b57f9d77faa9ada5530f2211c1e10ba52b918a).",
+    "papers": [
+      {
+        "source": "europepmc",
+        "id": "42878939",
+        "title": "In-vivo CRISPR/Base-Editing \"One-Shot\" Therapies Targeting PCSK9.",
+        "published": "2026-10-15",
+        "doi": "10.1007/s11883-026-01470-8",
+        "pdf_url": "https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC13672524&blobtype=pdf"
+      },
+      {
+        "source": "arxiv",
+        "id": "2404.18021v2",
+        "title": "CRISPR-GPT for Agentic Automation of Gene-editing Experiments",
+        "published": "2024-04-27",
+        "pdf_url": "https://arxiv.org/pdf/2404.18021v2"
+      },
+      {
+        "source": "arxiv",
+        "id": "2305.05093v1",
+        "title": "Prokaryotic genome editing based on the subtype I-B-Svi CRISPR-Cas system",
+        "published": "2023-05-08",
+        "pdf_url": "https://arxiv.org/pdf/2305.05093v1"
+      },
+      {
+        "source": "europepmc",
+        "id": "43070160",
+        "title": "Correction to 'Multiplexed CRISPR base editing enables pulse-activated irreversible biocontainment of engineered bacteria'.",
+        "published": "2026-11-01",
+        "doi": "10.1093/nar/gkag1308",
+        "pdf_url": "https://europepmc.org/backend/ptpmcrender.fcgi?accid=PMC13791215&blobtype=pdf"
+      },
+      {
+        "source": "arxiv",
+        "id": "2111.11880v1",
+        "title": "CRISPR SWAPnDROP -- A multifunctional system for genome editing and large-scale interspecies gene transfer",
+        "published": "2021-11-23",
+        "doi": "10.1038/s41467-022-30843-1",
+        "pdf_url": "https://arxiv.org/pdf/2111.11880v1"
+      }
+    ]
+  },
+  "climate_grid_snapshots": [
+    {
+      "label": "San Francisco (CAISO)",
+      "lat": 37.77,
+      "lon": -122.42,
+      "time_utc": "2026-12-26T23:00",
+      "temperature_2m_c": 13.3,
+      "shortwave_radiation_wm2": 188,
+      "wind_speed_10m_kmh": 12.1,
+      "solar_capacity_factor": 0.188,
+      "wind_capacity_factor": 0.0064,
+      "peak_wind_capacity_factor_24h": 0.1277,
+      "sha256_bundle": "23ebfe44eb670afd62b3696c54090f15dd9166e6471ed7001f0ff1f637a7408d"
+    },
+    {
+      "label": "Copenhagen (DK1)",
+      "lat": 55.68,
+      "lon": 12.57,
+      "time_utc": "2026-12-26T23:00",
+      "temperature_2m_c": 7.9,
+      "shortwave_radiation_wm2": 0,
+      "wind_speed_10m_kmh": 23.8,
+      "solar_capacity_factor": 0,
+      "wind_capacity_factor": 0.154,
+      "peak_wind_capacity_factor_24h": 0.154,
+      "sha256_bundle": "07852d21a5fafb5525edf40504bae831b8356cdcc09926809aa5f2f10f8f4efd"
+    }
+  ]
+}
