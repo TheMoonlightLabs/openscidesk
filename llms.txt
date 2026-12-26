@@ -1,0 +1,9 @@
+# OpenSciDesk
+
+> Reproducible Open-Science & Climate Provenance Workbench querying live Europe PMC, arXiv, and Open-Meteo data with structured citations and zero signup.
+
+## Key Links
+- Interactive Web Explorer: https://themoonlightlabs.github.io/openscidesk/
+- Live Worker API: https://an-priya-openscidesk.moonlightlabs.workers.dev
+- GitHub Repository: https://github.com/TheMoonlightLabs/openscidesk
+- Agent Skill Spec: https://raw.githubusercontent.com/TheMoonlightLabs/openscidesk/master/SKILL.md
