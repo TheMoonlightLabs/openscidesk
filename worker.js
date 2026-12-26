@@ -1,5 +1,5 @@
 const SERVICE_NAME = "openscidesk";
-const SERVICE_VERSION = "0.2.0";
+const SERVICE_VERSION = "0.3.0";
 const SOURCES = ["europepmc", "arxiv", "open-meteo"];
 const UPSTREAM_TIMEOUT_MS = 12_000;
 const X402_BATCH_PRICE_USDC = "0.003";
@@ -1016,6 +1016,62 @@ async function handleProvenanceBatch(request) {
   });
 }
 
+function escapeXml(str) {
+  return String(str ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+async function handleRssFeed(origin) {
+  const updated = new Date().toUTCString();
+  const [epmcRes, meteoRes] = await Promise.allSettled([
+    fetchWithTimeout(
+      "https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=CRISPR+AND+OPEN_ACCESS:Y&format=json&pageSize=3",
+      { headers: { Accept: "application/json" } }
+    ).then((r) => (r.ok ? r.json() : null)),
+    fetchWithTimeout(
+      "https://api.open-meteo.com/v1/forecast?latitude=37.77&longitude=-122.42&current=temperature_2m,shortwave_radiation,wind_speed_10m&timezone=UTC",
+      { headers: { Accept: "application/json" } }
+    ).then((r) => (r.ok ? r.json() : null)),
+  ]);
+
+  const items = [];
+  if (epmcRes.status === "fulfilled" && epmcRes.value?.resultList?.result) {
+    for (const p of epmcRes.value.resultList.result.slice(0, 3)) {
+      const title = escapeXml(p.title || "Untitled Europe PMC Paper");
+      const link = p.doi ? `https://doi.org/${encodeURIComponent(p.doi)}` : `https://europepmc.org/article/PMC/${encodeURIComponent(p.pmcid || p.id || "")}`;
+      const desc = escapeXml(`${p.journalTitle || "Europe PMC"} (${p.firstPublicationDate || "recent"}) — Open-Access Biotech Literature via OpenSciDesk v${SERVICE_VERSION}`);
+      items.push(`<item><title>${title}</title><link>${escapeXml(link)}</link><guid isPermaLink="false">epmc-${escapeXml(String(p.id || title))}</guid><description>${desc}</description></item>`);
+    }
+  }
+  if (meteoRes.status === "fulfilled" && meteoRes.value?.current) {
+    const c = meteoRes.value.current;
+    const solarCf = computeSolarCapacityFactor(c.shortwave_radiation);
+    const windCf = computeWindCapacityFactor(c.wind_speed_10m);
+    const desc = escapeXml(`San Francisco (CAISO) Live Telemetry: ${c.temperature_2m}C, Solar ${c.shortwave_radiation} W/m2 (CF ${solarCf}), Wind ${c.wind_speed_10m} km/h (CF ${windCf}).`);
+    items.push(`<item><title>Live Climate &amp; Renewable-Grid Snapshot — San Francisco (CAISO)</title><link>${escapeXml(origin)}/v1/climate?lat=37.77&amp;lon=-122.42</link><guid isPermaLink="false">climate-caiso-${escapeXml(String(c.time || updated))}</guid><description>${desc}</description></item>`);
+  }
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>OpenSciDesk — Live Open-Science &amp; Climate Digest</title>
+    <link>https://themoonlightlabs.github.io/openscidesk/</link>
+    <description>Live reproducible open-access biotech literature (Europe PMC + arXiv) and renewable-grid climate telemetry (Open-Meteo) with SHA-256 Methods provenance.</description>
+    <lastBuildDate>${updated}</lastBuildDate>
+    ${items.join("\n    ")}
+  </channel>
+</rss>`;
+
+  return new Response(xml, {
+    status: 200,
+    headers: withCors({ "Content-Type": "application/rss+xml; charset=utf-8" }),
+  });
+}
+
 export default {
   async fetch(request) {
     if (request.method === "OPTIONS") {
@@ -1047,6 +1103,8 @@ export default {
         return handleOpenApi(url.origin);
       case "/.well-known/x402":
         return handleWellKnownX402(url.origin);
+      case "/rss.xml":
+        return handleRssFeed(url.origin);
       case "/v1/literature":
         return handleLiterature(url);
       case "/v1/climate":
