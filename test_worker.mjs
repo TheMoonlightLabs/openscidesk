@@ -195,3 +195,38 @@ test('GET /rss.xml returns valid RSS 2.0 XML feed', async () => {
     globalThis.fetch = origFetch;
   }
 });
+
+test('GET /v1/trials validates q and returns normalized ClinicalTrials.gov v2 JSON + SHA-256', async () => {
+  const bad = await worker.fetch(new Request('https://example.test/v1/trials?q=a'));
+  assert.equal(bad.status, 400);
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({
+        studies: [
+          {
+            protocolSection: {
+              identificationModule: { nctId: 'NCT06025032', briefTitle: 'CRISPR RNA Base-Editing Trial' },
+              statusModule: { overallStatus: 'RECRUITING', lastUpdateSubmitDate: '2026-11-19' },
+              sponsorCollaboratorsModule: { leadSponsor: { name: 'Open Bio Lab' } },
+              conditionsModule: { conditions: ['Hearing Loss'] },
+              designModule: { studyType: 'INTERVENTIONAL', phases: ['PHASE1'], enrollmentInfo: { count: 24 } },
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    );
+  try {
+    const res = await worker.fetch(new Request('https://example.test/v1/trials?q=CRISPR&limit=2'));
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.count, 1);
+    assert.equal(body.studies[0].nct_id, 'NCT06025032');
+    assert.match(body.provenance.sha256, /^[0-9a-f]{64}$/);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
