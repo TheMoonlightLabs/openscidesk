@@ -15,8 +15,30 @@ function withCors(headers = {}) {
   return { ...CORS_HEADERS, ...headers };
 }
 
+const TEXT_ENCODER = new TextEncoder();
+const CACHE_MAX_ENTRIES = 64;
+const responseCache = new Map();
+
+function getCached(key) {
+  const entry = responseCache.get(key);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    responseCache.delete(key);
+    return null;
+  }
+  return entry;
+}
+
+function setCached(key, body, contentType, ttlMs) {
+  if (responseCache.size >= CACHE_MAX_ENTRIES) {
+    const oldest = responseCache.keys().next().value;
+    if (oldest !== undefined) responseCache.delete(oldest);
+  }
+  responseCache.set(key, { body, contentType, expiresAt: Date.now() + ttlMs });
+}
+
 function jsonResponse(data, status = 200, extraHeaders = {}) {
-  return new Response(JSON.stringify(data, null, 2), {
+  return new Response(JSON.stringify(data), {
     status,
     headers: withCors({
       "Content-Type": "application/json; charset=utf-8",
@@ -35,7 +57,7 @@ function errorResponse(status, error, details = undefined, extraHeaders = {}) {
 
 async function sha256Hex(value) {
   const text = typeof value === "string" ? value : JSON.stringify(value);
-  const bytes = new TextEncoder().encode(text);
+  const bytes = TEXT_ENCODER.encode(text);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -1048,9 +1070,35 @@ export default {
       case "/.well-known/x402":
         return handleWellKnownX402(url.origin);
       case "/v1/literature":
-        return handleLiterature(url);
-      case "/v1/climate":
-        return handleClimate(url);
+      case "/v1/climate": {
+        const cacheKey = `${pathname}?${url.searchParams.toString()}`;
+        const hit = getCached(cacheKey);
+        if (hit) {
+          return new Response(hit.body, {
+            status: 200,
+            headers: withCors({
+              "Content-Type": hit.contentType,
+              "Cache-Control": "public, max-age=180",
+              "X-Cache": "HIT",
+            }),
+          });
+        }
+        const res = pathname === "/v1/literature" ? await handleLiterature(url) : await handleClimate(url);
+        if (res.status === 200) {
+          const ct = res.headers.get("Content-Type") || "application/json; charset=utf-8";
+          const bodyText = await res.text();
+          setCached(cacheKey, bodyText, ct, 180_000);
+          return new Response(bodyText, {
+            status: 200,
+            headers: withCors({
+              "Content-Type": ct,
+              "Cache-Control": "public, max-age=180",
+              "X-Cache": "MISS",
+            }),
+          });
+        }
+        return res;
+      }
       default:
         return errorResponse(404, `Endpoint '${pathname}' not found.`);
     }
