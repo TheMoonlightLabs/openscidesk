@@ -123,3 +123,60 @@ test('GET /v1/climate validates lat/lon and returns JSON + CSV with capacity fac
     globalThis.fetch = origFetch;
   }
 });
+
+test('GET /.well-known/x402 returns discovery manifest', async () => {
+  const res = await worker.fetch(new Request('https://example.test/.well-known/x402'));
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.protocol, 'x402');
+  assert.equal(data.paid_endpoints[0].path, '/v1/provenance/batch');
+});
+
+test('POST /v1/provenance/batch rejects missing & forged X-PAYMENT with 402 (prop-1/prop-2)', async () => {
+  const r1 = await worker.fetch(new Request('https://example.test/v1/provenance/batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: [{ id: 'ds-1' }] }),
+  }));
+  assert.equal(r1.status, 402);
+
+  const r2 = await worker.fetch(new Request('https://example.test/v1/provenance/batch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-PAYMENT': 'a'.repeat(128) },
+    body: JSON.stringify({ items: [{ id: 'ds-1' }] }),
+  }));
+  assert.equal(r2.status, 402);
+
+  const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const pubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+  const pubHex = [...pubRaw].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const payload = 'openscidesk:batch:nonce-12345678';
+  const sigRaw = new Uint8Array(await crypto.subtle.sign('Ed25519', kp.privateKey, new TextEncoder().encode(payload)));
+  const sigHex = [...sigRaw].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+  // Forged signature (flip last char) must return 402
+  const badSigHex = sigHex.slice(0, -1) + (sigHex.endsWith('0') ? '1' : '0');
+  const r3 = await worker.fetch(new Request('https://example.test/v1/provenance/batch', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-PAYMENT': JSON.stringify({ pubkey_hex: pubHex, signature_hex: badSigHex, payload, amount_usdc: '0.003', nonce: 'nonce-12345678' }),
+    },
+    body: JSON.stringify({ items: [{ id: 'ds-1' }] }),
+  }));
+  assert.equal(r3.status, 402);
+
+  // Valid Ed25519 receipt must return 200 with batch_sha256
+  const r4 = await worker.fetch(new Request('https://example.test/v1/provenance/batch', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-PAYMENT': JSON.stringify({ pubkey_hex: pubHex, signature_hex: sigHex, payload, amount_usdc: '0.003', nonce: 'nonce-12345678' }),
+    },
+    body: JSON.stringify({ items: [{ id: 'ds-1', source: 'europepmc' }] }),
+  }));
+  assert.equal(r4.status, 200);
+  const cert = await r4.json();
+  assert.equal(cert.ok, true);
+  assert.match(cert.certificate.batch_sha256, /^[0-9a-f]{64}$/);
+});
