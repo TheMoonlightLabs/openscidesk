@@ -180,3 +180,18 @@ test('POST /v1/provenance/batch rejects missing & forged X-PAYMENT with 402 (pro
   assert.equal(cert.ok, true);
   assert.match(cert.certificate.batch_sha256, /^[0-9a-f]{64}$/);
 });
+
+test('GET /rss.xml returns valid RSS 2.0 XML feed', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = makeMockFetch();
+  try {
+    const res = await worker.fetch(new Request('https://example.test/rss.xml'));
+    assert.equal(res.status, 200);
+    assert.ok(res.headers.get('Content-Type').includes('application/rss+xml'));
+    const xml = await res.text();
+    assert.ok(xml.includes('<rss version="2.0">'));
+    assert.ok(xml.includes('OpenSciDesk'));
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
