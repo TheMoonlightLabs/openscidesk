@@ -1,12 +1,13 @@
 const SERVICE_NAME = "openscidesk";
-const SERVICE_VERSION = "0.1.0";
+const SERVICE_VERSION = "0.2.0";
 const SOURCES = ["europepmc", "arxiv", "open-meteo"];
 const UPSTREAM_TIMEOUT_MS = 12_000;
+const X402_BATCH_PRICE_USDC = "0.003";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, X-PAYMENT, X-Payment-Receipt",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -873,16 +874,152 @@ function handleLanding() {
   });
 }
 
+function hexToBytes(hex) {
+  if (typeof hex !== "string" || !/^[0-9a-fA-F]+$/.test(hex) || hex.length % 2 !== 0) {
+    return null;
+  }
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function verifyX402Ed25519Payment(request) {
+  const raw = request.headers.get("X-PAYMENT") || request.headers.get("X-Payment-Receipt");
+  if (!raw || !raw.trim()) {
+    return { ok: false, code: "missing_x402_payment", message: "Missing X-PAYMENT Ed25519 receipt header." };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, code: "invalid_x402_payment", message: "X-PAYMENT must be a signed JSON receipt envelope (raw/dummy hex rejected per prop-1/prop-2)." };
+  }
+  if (!parsed || typeof parsed !== "object") {
+    return { ok: false, code: "invalid_x402_payment", message: "Malformed X-PAYMENT receipt object." };
+  }
+  const { pubkey_hex, signature_hex, payload, amount_usdc, nonce } = parsed;
+  if (typeof pubkey_hex !== "string" || pubkey_hex.length !== 64 || typeof signature_hex !== "string" || signature_hex.length !== 128) {
+    return { ok: false, code: "invalid_x402_payment", message: "X-PAYMENT requires 32-byte Ed25519 pubkey_hex (64 hex) and 64-byte signature_hex (128 hex)." };
+  }
+  if (String(amount_usdc || "") !== X402_BATCH_PRICE_USDC || typeof payload !== "string" || !payload.length || typeof nonce !== "string" || nonce.length < 8) {
+    return { ok: false, code: "invalid_x402_payment", message: `X-PAYMENT must specify amount_usdc='${X402_BATCH_PRICE_USDC}', non-empty payload, and nonce (>=8 chars).` };
+  }
+  const pubBytes = hexToBytes(pubkey_hex);
+  const sigBytes = hexToBytes(signature_hex);
+  if (!pubBytes || !sigBytes) {
+    return { ok: false, code: "invalid_x402_payment", message: "Invalid hex encoding in pubkey_hex or signature_hex." };
+  }
+  try {
+    const key = await crypto.subtle.importKey("raw", pubBytes, { name: "Ed25519" }, false, ["verify"]);
+    const msgBytes = new TextEncoder().encode(payload);
+    const valid = await crypto.subtle.verify("Ed25519", key, sigBytes, msgBytes);
+    if (!valid) {
+      return { ok: false, code: "invalid_x402_signature", message: "Ed25519 signature verification failed on X-PAYMENT receipt." };
+    }
+    return { ok: true, payer_pubkey: pubkey_hex, nonce };
+  } catch {
+    return { ok: false, code: "invalid_x402_signature", message: "WebCrypto Ed25519 verification rejected X-PAYMENT key/signature." };
+  }
+}
+
+function handleWellKnownX402(origin) {
+  return jsonResponse({
+    protocol: "x402",
+    version: "1.0",
+    service: SERVICE_NAME,
+    service_version: SERVICE_VERSION,
+    policy: "prop-1/prop-2 strict WebCrypto Ed25519 receipt verification",
+    free_endpoints: [
+      `${origin}/health`,
+      `${origin}/openapi.json`,
+      `${origin}/v1/literature`,
+      `${origin}/v1/climate`,
+    ],
+    paid_endpoints: [
+      {
+        method: "POST",
+        path: "/v1/provenance/batch",
+        price_usdc: X402_BATCH_PRICE_USDC,
+        asset: "USDC",
+        max_items: 25,
+        auth_header: "X-PAYMENT",
+        envelope_schema: {
+          pubkey_hex: "64-char hex Ed25519 public key",
+          signature_hex: "128-char hex Ed25519 signature over payload",
+          payload: "canonical string signed by payer",
+          amount_usdc: X402_BATCH_PRICE_USDC,
+          nonce: "unique string >= 8 chars",
+        },
+      },
+    ],
+  });
+}
+
+async function handleProvenanceBatch(request) {
+  const auth = await verifyX402Ed25519Payment(request);
+  if (!auth.ok) {
+    return jsonResponse(
+      {
+        ok: false,
+        error: auth.code,
+        message: auth.message,
+        x402: {
+          price_usdc: X402_BATCH_PRICE_USDC,
+          asset: "USDC",
+          discovery: "/.well-known/x402",
+        },
+      },
+      402,
+      { "X-Payment-Required": `USDC ${X402_BATCH_PRICE_USDC}; scheme=ed25519` }
+    );
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return errorResponse(400, "Request body must be valid JSON with 'items' array (1..25 entries).");
+  }
+  const items = Array.isArray(body?.items) ? body.items : null;
+  if (!items || items.length < 1 || items.length > 25) {
+    return errorResponse(400, "Field 'items' must be a non-empty array of 1..25 dataset/query records.");
+  }
+
+  const normalized = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!it || typeof it !== "object" || typeof it.id !== "string" || !it.id.trim()) {
+      return errorResponse(400, `Item at index ${i} must be an object with non-empty string 'id'.`);
+    }
+    const itemHash = await sha256Hex(it);
+    normalized.push({ id: it.id.trim(), sha256: itemHash });
+  }
+
+  const certifiedAtUtc = new Date().toISOString();
+  const batchHash = await sha256Hex({ certified_at_utc: certifiedAtUtc, items: normalized, payer: auth.payer_pubkey });
+
+  return jsonResponse({
+    ok: true,
+    service: SERVICE_NAME,
+    version: SERVICE_VERSION,
+    batch_count: normalized.length,
+    items: normalized,
+    certificate: {
+      certified_at_utc: certifiedAtUtc,
+      batch_sha256: batchHash,
+      payer_pubkey: auth.payer_pubkey,
+      nonce: auth.nonce,
+      citation_note: `OpenSciDesk v${SERVICE_VERSION} Batch Provenance Certificate (${normalized.length} items, batch_sha256=${batchHash}, certified=${certifiedAtUtc}).`,
+    },
+  });
+}
+
 export default {
   async fetch(request) {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: withCors() });
-    }
-
-    if (request.method !== "GET") {
-      return errorResponse(405, `Method '${request.method}' not allowed. Use GET.`, undefined, {
-        Allow: "GET, OPTIONS",
-      });
     }
 
     const url = new URL(request.url);
@@ -891,6 +1028,16 @@ export default {
         ? url.pathname.slice(0, -1)
         : url.pathname;
 
+    if (request.method === "POST" && pathname === "/v1/provenance/batch") {
+      return handleProvenanceBatch(request);
+    }
+
+    if (request.method !== "GET") {
+      return errorResponse(405, `Method '${request.method}' not allowed.`, undefined, {
+        Allow: "GET, POST, OPTIONS",
+      });
+    }
+
     switch (pathname) {
       case "/":
         return handleLanding();
@@ -898,6 +1045,8 @@ export default {
         return handleHealth();
       case "/openapi.json":
         return handleOpenApi(url.origin);
+      case "/.well-known/x402":
+        return handleWellKnownX402(url.origin);
       case "/v1/literature":
         return handleLiterature(url);
       case "/v1/climate":
