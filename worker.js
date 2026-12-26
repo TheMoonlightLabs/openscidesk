@@ -1,5 +1,5 @@
 const SERVICE_NAME = "openscidesk";
-const SERVICE_VERSION = "0.3.0";
+const SERVICE_VERSION = "0.4.0";
 const SOURCES = ["europepmc", "arxiv", "open-meteo"];
 const UPSTREAM_TIMEOUT_MS = 12_000;
 const X402_BATCH_PRICE_USDC = "0.003";
@@ -1072,6 +1072,80 @@ async function handleRssFeed(origin) {
   });
 }
 
+async function handleTrials(url) {
+  const q = (url.searchParams.get("q") || "").trim();
+  if (q.length < 2 || q.length > 200) {
+    return errorResponse(400, "Query parameter 'q' must be between 2 and 200 characters.");
+  }
+  const limitRaw = Number.parseInt(url.searchParams.get("limit") || "5", 10);
+  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(limitRaw, 1), 10) : 5;
+  const statusFilter = (url.searchParams.get("status") || "").trim().toUpperCase();
+
+  const apiUrl = new URL("https://clinicaltrials.gov/api/v2/studies");
+  apiUrl.searchParams.set("query.term", q);
+  apiUrl.searchParams.set("pageSize", String(limit));
+  if (statusFilter) {
+    apiUrl.searchParams.set("filter.overallStatus", statusFilter);
+  }
+
+  let data;
+  try {
+    const res = await fetchWithTimeout(apiUrl.toString(), {
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) {
+      return errorResponse(502, `ClinicalTrials.gov v2 upstream returned HTTP ${res.status}.`);
+    }
+    data = await res.json();
+  } catch (err) {
+    return errorResponse(502, `ClinicalTrials.gov v2 upstream error: ${String(err?.message || err)}`);
+  }
+
+  const studies = (data?.studies || []).slice(0, limit).map((s) => {
+    const p = s?.protocolSection || {};
+    const id = p.identificationModule || {};
+    const st = p.statusModule || {};
+    const sp = p.sponsorCollaboratorsModule || {};
+    const cond = p.conditionsModule || {};
+    const des = p.designModule || {};
+    return {
+      nct_id: id.nctId || null,
+      title: id.briefTitle || id.officialTitle || "Untitled Study",
+      status: st.overallStatus || "UNKNOWN",
+      phases: Array.isArray(des.phases) ? des.phases : [],
+      study_type: des.studyType || null,
+      enrollment: des.enrollmentInfo?.count ?? null,
+      conditions: Array.isArray(cond.conditions) ? cond.conditions : [],
+      sponsor: sp.leadSponsor?.name || null,
+      last_updated: st.lastUpdateSubmitDate || null,
+      url: id.nctId ? `https://clinicaltrials.gov/study/${id.nctId}` : null,
+    };
+  });
+
+  const retrievedAt = new Date().toISOString();
+  const payload = {
+    query: q,
+    status_filter: statusFilter || null,
+    count: studies.length,
+    studies,
+  };
+  const sha256 = await sha256Hex(JSON.stringify(payload));
+
+  return jsonResponse({
+    ok: true,
+    service: SERVICE_NAME,
+    version: SERVICE_VERSION,
+    ...payload,
+    provenance: {
+      source: "ClinicalTrials.gov REST API v2",
+      endpoint: apiUrl.toString(),
+      retrieved_at: retrievedAt,
+      sha256,
+      methods_citation: `Clinical trials queried via OpenSciDesk v${SERVICE_VERSION} (ClinicalTrials.gov v2, query="${q}", n=${studies.length}, retrieved ${retrievedAt}, sha256=${sha256}).`,
+    },
+  });
+}
+
 export default {
   async fetch(request) {
     if (request.method === "OPTIONS") {
@@ -1109,6 +1183,8 @@ export default {
         return handleLiterature(url);
       case "/v1/climate":
         return handleClimate(url);
+      case "/v1/trials":
+        return handleTrials(url);
       default:
         return errorResponse(404, `Endpoint '${pathname}' not found.`);
     }
